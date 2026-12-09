@@ -1,4 +1,6 @@
 import React, { useState } from 'react';
+import { saveUserToSheet, authenticateUserFromSheet } from './services/sheetApi';
+
 import {
   ShieldAlert,
   GraduationCap,
@@ -40,13 +42,13 @@ const HomePage = ({
   const [activeNaacCriterion, setActiveNaacCriterion] = useState('C1');
   const [selectedCategoryModal, setSelectedCategoryModal] = useState(null);
 
-  const [formData, setFormData] = useState({
-    name: '',
-    email: '',
-    identifier: '',
-    semesterOrDesig: 'Semester 6 (TE)',
-    password: '',
-  });
+ const [formData, setFormData] = useState({
+  name: "",
+  email: "",
+  identifier: "",
+  semesterOrDesig: "Semester 3 (SE)",
+  password: "",
+});
 
   const academicYears = [
     'AY 2026-27',
@@ -328,22 +330,54 @@ const HomePage = ({
     );
   };
 
-  const handleAuthSubmit = (e) => {
+ const handleAuthSubmit = async (e) => {
     e.preventDefault();
+
+    // 1. STUDENT REGISTRATION -> Save directly to Google Sheet 'Users' tab
+    if (authModal.role === 'STUDENT' && authModal.mode === 'register') {
+      const studentData = {
+        role: 'STUDENT',
+        name: formData.name,
+        email: formData.email,
+        identifier: formData.identifier, // PRN / Roll Number
+        semesterOrDesig: formData.semesterOrDesig,
+        password: formData.password,
+      };
+
+      const result = await saveUserToSheet(studentData);
+
+      if (result.status === 'success') {
+        alert('Student account successfully created and saved to Google Sheets!');
+        setAuthModal({ ...authModal, mode: 'login' });
+      } else {
+        alert(`Registration failed: ${result.message || 'Please check your connection.'}`);
+      }
+      return;
+    }
+
+    // 2. STUDENT LOGIN -> Authenticate directly against Google Sheet rows
+    if (authModal.mode === 'login' && authModal.role === 'STUDENT') {
+      const result = await authenticateUserFromSheet(formData.email, formData.password);
+
+      if (result.status === 'success' && result.user) {
+        onLoginSuccess(result.user);
+      } else {
+        alert(`Login failed: ${result.message || 'Invalid email or password.'}`);
+      }
+      return;
+    }
+
+    // Fallback for Faculty & Admin login demo
     onLoginSuccess({
       role: authModal.role,
-      name:
-        formData.name ||
-        (authModal.role === 'ADMIN'
-          ? 'Dept. Admin'
-          : authModal.role === 'FACULTY'
-          ? 'Prof. Faculty Member'
-          : 'CSE Student'),
-      email: formData.email || 'user@acpce.ac.in',
-      identifier: formData.identifier || 'ID-2026',
+      name: formData.name || (authModal.role === 'FACULTY' ? 'Prof. Faculty User' : 'Super Admin'),
+      email: formData.email || 'admin@acpce.ac.in',
+      identifier: formData.identifier || 'ADMIN-01',
     });
   };
 
+
+  
   const activeCriterionObj =
     naacCriteria.find((c) => c.id === activeNaacCriterion) || naacCriteria[0];
 
@@ -927,13 +961,17 @@ const HomePage = ({
                     <label className="block text-xs font-bold mb-1">
                       {authModal.role === 'FACULTY' ? 'Designation' : 'Semester'}
                     </label>
-                    <select
-                      value={formData.semesterOrDesig}
-                      onChange={(e) =>
-                        setFormData({ ...formData, semesterOrDesig: e.target.value })
-                      }
-                      className="w-full rounded-xl bg-[#F3EEE8] px-3 py-2.5 text-xs font-bold border border-[#17645F]/15 focus:outline-none focus:border-[#FF6848]"
-                    >
+                 <select
+                    required
+                    value={formData.semesterOrDesig}
+                    onChange={(e) =>
+                      setFormData({
+                        ...formData,
+                        semesterOrDesig: e.target.value,
+                      })
+                    }
+                    className="w-full rounded-xl bg-[#F3EEE8] px-3 py-2.5 text-xs font-bold border border-[#17645F]/15 focus:outline-none focus:border-[#FF6848]"
+                  >
                       {authModal.role === 'FACULTY' ? (
                         <>
                           <option>Assistant Professor</option>
