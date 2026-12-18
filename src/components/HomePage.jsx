@@ -422,6 +422,9 @@ const HomePage = ({
     );
   };
 
+  const isStudentRegister = authModal.role === 'STUDENT' && authModal.mode === 'register';
+  const isCsesaLogin = authModal.role === 'CSESA';
+
   const handleAuthSubmit = async (e) => {
     e.preventDefault();
     setIsSubmittingAuth(true);
@@ -450,7 +453,7 @@ const HomePage = ({
         return;
       }
 
-      // 2. LOGIN (STUDENT, FACULTY, OR ADMIN) -> Route by authModal.role
+      // 2. LOGIN (STUDENT, FACULTY, ADMIN, OR CSESA) -> App.jsx routes to its own dashboard file
       const result = await authenticateUserFromSheet(
         formData.email,
         formData.password,
@@ -458,13 +461,13 @@ const HomePage = ({
       );
 
       if (result.status === 'success' && result.user) {
-        const accountRole = String(result.user.role || '').toUpperCase();
-        if (accountRole !== authModal.role) {
-          alert(
-            `This account is registered under the ${accountRole} portal. Switching to ${accountRole}.`
-          );
-        }
-        onLoginSuccess(result.user);
+        const accountRole = isCsesaLogin
+          ? 'CSESA'
+          : String(result.user.role || authModal.role).toUpperCase();
+        onLoginSuccess({
+          ...result.user,
+          role: accountRole,
+        });
       } else {
         alert(`Login failed: ${result.message || 'Invalid email or password.'}`);
       }
@@ -476,10 +479,8 @@ const HomePage = ({
   const activeCriterionObj =
     naacCriteria.find((c) => c.id === activeNaacCriterion) || naacCriteria[0];
 
-  const isStudentRegister = authModal.role === 'STUDENT' && authModal.mode === 'register';
-
   return (
-    <main className="mx-auto max-w-7xl px-4 pt-6 pb-12 sm:px-6 lg:px-8 w-full">
+    <main className="mx-auto max-w-7xl px-4 pt-6 pb-12 sm:px-6 lg:px-8 w-full relative">
       {/* 1. HERO SECTION */}
       <section className="relative overflow-hidden rounded-3xl bg-gradient-to-br from-[#17645F] via-[#145854] to-[#0E3E3B] px-6 py-12 text-[#F3EEE8] shadow-[0_25px_50px_-12px_rgba(23,100,95,0.28)] sm:px-12 sm:py-16">
         <div className="relative z-10 grid grid-cols-1 gap-10 lg:grid-cols-12 lg:items-center">
@@ -884,6 +885,21 @@ const HomePage = ({
         </div>
       </section>
 
+      {/* FLOATING CSESA BUTTON (Opens CSESA Login -> Routes to CsesaDashboard.jsx) */}
+      <button
+        type="button"
+        onClick={() => onOpenAuth('CSESA', 'login')}
+        title="Open CSESA Community Dashboard"
+        aria-label="Open CSESA Community Dashboard"
+        className="fixed bottom-6 right-6 z-40 group flex items-center gap-2.5 rounded-full bg-[#17645F] pl-3.5 pr-5 py-3 text-xs sm:text-sm font-extrabold text-[#F3EEE8] shadow-[0_12px_30px_rgba(23,100,95,0.45)] border-2 border-[#FF6848] hover:bg-[#FF6848] hover:border-white transition-all duration-200 hover:-translate-y-0.5 cursor-pointer"
+      >
+        <span className="flex h-8 w-8 items-center justify-center rounded-full bg-[#FF6848] text-white group-hover:bg-[#17645F] transition-colors">
+          <Users className="h-4 w-4" />
+        </span>
+        <span className="tracking-wide">CSESA</span>
+        <ArrowRight className="h-4 w-4 opacity-80 group-hover:translate-x-0.5 transition-transform" />
+      </button>
+
       {/* MODAL 1: FOLDER CHECKLIST */}
       {selectedCategoryModal && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-xs">
@@ -935,17 +951,23 @@ const HomePage = ({
         </div>
       )}
 
-      {/* MODAL 2: LOGIN & STUDENT CREATE ACCOUNT */}
+      {/* MODAL 2: LOGIN & STUDENT CREATE ACCOUNT (+ CSESA LOGIN) */}
       {authModal.isOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-4 backdrop-blur-xs">
           <div className="w-full max-w-md rounded-3xl bg-[#FAF7F2] p-6 sm:p-7 text-[#17645F] shadow-2xl border border-[#17645F]/15">
             <div className="flex items-center justify-between border-b border-[#17645F]/10 pb-4">
               <div>
                 <span className="text-[11px] font-bold uppercase tracking-wider text-[#FF6848]">
-                  ACPCE CSE (IoT, CS & BCT)
+                  {isCsesaLogin
+                    ? 'CSE Student Association (CSESA)'
+                    : 'ACPCE CSE (IoT, CS & BCT)'}
                 </span>
                 <h3 className="text-xl font-extrabold text-[#17645F]">
-                  {isStudentRegister ? 'Create Student Account' : 'Portal Login'}
+                  {isCsesaLogin
+                    ? 'CSESA Community Login'
+                    : isStudentRegister
+                    ? 'Create Student Account'
+                    : 'Portal Login'}
                 </h3>
               </div>
               <button
@@ -956,30 +978,36 @@ const HomePage = ({
               </button>
             </div>
 
-            <div className="mt-4 grid grid-cols-3 gap-2 rounded-xl bg-[#F3EEE8] p-1">
-              {['STUDENT', 'FACULTY', 'ADMIN'].map((r) => (
-                <button
-                  key={r}
-                  type="button"
-                  onClick={() =>
-                    setAuthModal({
-                      ...authModal,
-                      role: r,
-                      mode: r === 'STUDENT' ? authModal.mode : 'login',
-                    })
-                  }
-                  className={`rounded-lg py-2 text-xs font-extrabold transition-all cursor-pointer ${
-                    authModal.role === r
-                      ? 'bg-[#17645F] text-[#F3EEE8] shadow-xs'
-                      : 'text-[#17645F]/70 hover:text-[#17645F]'
-                  }`}
-                >
-                  {r}
-                </button>
-              ))}
-            </div>
+            {!isCsesaLogin && (
+              <div className="mt-4 grid grid-cols-3 gap-2 rounded-xl bg-[#F3EEE8] p-1">
+                {['STUDENT', 'FACULTY', 'ADMIN'].map((r) => (
+                  <button
+                    key={r}
+                    type="button"
+                    onClick={() =>
+                      setAuthModal({
+                        ...authModal,
+                        role: r,
+                        mode: r === 'STUDENT' ? authModal.mode : 'login',
+                      })
+                    }
+                    className={`rounded-lg py-2 text-xs font-extrabold transition-all cursor-pointer ${
+                      authModal.role === r
+                        ? 'bg-[#17645F] text-[#F3EEE8] shadow-xs'
+                        : 'text-[#17645F]/70 hover:text-[#17645F]'
+                    }`}
+                  >
+                    {r}
+                  </button>
+                ))}
+              </div>
+            )}
 
-            {authModal.role === 'STUDENT' ? (
+            {isCsesaLogin ? (
+              <p className="mt-3 text-center text-[11px] font-semibold text-[#17645F]/75 bg-[#E6F0EF] rounded-xl px-3 py-2">
+                Sign in with your CSESA credentials to open the community dashboard.
+              </p>
+            ) : authModal.role === 'STUDENT' ? (
               <div className="mt-3 flex justify-center gap-4 text-xs font-bold">
                 <button
                   type="button"
@@ -1108,6 +1136,8 @@ const HomePage = ({
                   ? 'Please wait...'
                   : isStudentRegister
                   ? 'Create Student Account'
+                  : isCsesaLogin
+                  ? 'Login to CSESA Dashboard'
                   : `Login to ${authModal.role} Portal`}
                 <ArrowRight className="h-4 w-4" />
               </button>

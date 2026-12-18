@@ -5,6 +5,7 @@ import Footer from './components/Footer';
 import StudentDashboard from './components/StudentDashboard';
 import FacultyDashboard from './components/FacultyDashboard';
 import AdminDashboard from './components/AdminDashboard';
+import CsesaDashboard from './components/CsesaDashboard';
 
 const DEFAULT_ACADEMIC_YEARS = [
   'AY 2026-27',
@@ -155,6 +156,14 @@ function App() {
           setSelectedYear={setSelectedYear}
           academicYears={academicYears}
           onAddAcademicYear={handleAddAcademicYear}
+          onBackHome={() => setViewPublicHome(true)}
+        />
+      ) : currentUser && normalizedRole === 'CSESA' && !viewPublicHome ? (
+        <CsesaDashboard
+          currentUser={currentUser}
+          selectedYear={selectedYear}
+          setSelectedYear={setSelectedYear}
+          academicYears={academicYears}
           onBackHome={() => setViewPublicHome(true)}
         />
       ) : (
