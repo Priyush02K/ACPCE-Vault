@@ -1,5 +1,6 @@
 // Dedicated API service for the StudentDashboard Google Sheet & Google Drive Vault
-const STUDENT_SCRIPT_URL = "https://script.google.com/macros/s/AKfycbxWPg6ryhv90Cx-5spe6ClQWbPUEEVlLEMtSBT4Ui_0EpU76uQ2ACnOyKNYQAZuYuxk/exec";
+const STUDENT_SCRIPT_URL =
+  "https://script.google.com/macros/s/AKfycbxWPg6ryhv90Cx-5spe6ClQWbPUEEVlLEMtSBT4Ui_0EpU76uQ2ACnOyKNYQAZuYuxk/exec";
 
 async function sendToStudentSheet(payload) {
   try {
@@ -69,4 +70,50 @@ export async function deleteStudentDocument(recordId) {
     action: "deleteStudentDoc",
     recordId,
   });
+}
+
+// ==========================================
+// FACULTY VERIFICATION DESK APIs
+// ==========================================
+export async function fetchAllStudentDocuments() {
+  return sendToStudentSheet({
+    action: "getAllStudentDocs",
+  });
+}
+
+// Approve or request revision + trigger auto email alert to the student's login email
+export async function verifyStudentDocument(recordId, status, remarks, emailMeta = {}) {
+  return sendToStudentSheet({
+    action: "verifyStudentDoc",
+    recordId,
+    status,
+    remarks,
+    studentEmail: emailMeta.studentEmail || "",
+    studentName: emailMeta.studentName || "",
+    docTitle: emailMeta.docTitle || "",
+    facultyName: emailMeta.facultyName || "Faculty Coordinator",
+    sendEmail: emailMeta.sendEmail !== false,
+  });
+}
+
+// Send manual reminder email directly to the student's login email
+export async function sendStudentReminderEmail(payload) {
+  try {
+    return await sendToStudentSheet({
+      action: "sendReminderEmail",
+      studentEmail: payload.studentEmail || "",
+      studentName: payload.studentName || "Student",
+      docTitle: payload.docTitle || "",
+      category: payload.category || "",
+      academicYear: payload.academicYear || "",
+      message: payload.message || "",
+      facultyName: payload.facultyName || "Faculty Coordinator",
+    });
+  } catch (error) {
+    console.error("Reminder email API error:", error);
+    return {
+      status: "error",
+      message: "Unable to send reminder email. Please try again.",
+    };
+  }
 }

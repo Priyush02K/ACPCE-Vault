@@ -1,5 +1,7 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { saveUserToSheet, authenticateUserFromSheet } from './services/sheetApi';
+import { fetchAllStudentDocuments } from './services/studentSheetApi';
+import { fetchFacultyDocuments } from './services/facultySheetApi';
 
 import {
   ShieldAlert,
@@ -29,11 +31,29 @@ import {
   Mail,
   IdCard,
   FileText,
+  Loader2,
 } from 'lucide-react';
+
+const DEFAULT_ACADEMIC_YEARS = [
+  'AY 2026-27',
+  'AY 2025-26',
+  'AY 2024-25',
+  'AY 2023-24',
+  'AY 2022-23',
+];
+
+const normalizeAY = (val) =>
+  String(val || '')
+    .replace(/[–—]/g, '-')
+    .replace(/^ay\s*/i, '')
+    .replace(/\s+/g, '')
+    .trim()
+    .toLowerCase();
 
 const HomePage = ({
   selectedYear,
   setSelectedYear,
+  academicYears = DEFAULT_ACADEMIC_YEARS,
   onOpenAuth,
   authModal,
   setAuthModal,
@@ -41,22 +61,95 @@ const HomePage = ({
 }) => {
   const [activeNaacCriterion, setActiveNaacCriterion] = useState('C1');
   const [selectedCategoryModal, setSelectedCategoryModal] = useState(null);
+  const [isSubmittingAuth, setIsSubmittingAuth] = useState(false);
 
- const [formData, setFormData] = useState({
-  name: "",
-  email: "",
-  identifier: "",
-  semesterOrDesig: "Semester 3 (SE)",
-  password: "",
-});
+  // Live Department Status metrics from Google Sheets
+  const [liveStats, setLiveStats] = useState({
+    totalDocs: 0,
+    approvedDocs: 0,
+    pendingDocs: 0,
+    facultyPortfolioDocs: 0,
+    completionPct: 0,
+    isLoading: true,
+    hasError: false,
+  });
 
-  const academicYears = [
-    'AY 2026-27',
-    'AY 2025-26',
-    'AY 2024-25',
-    'AY 2023-24',
-    'AY 2022-23',
-  ];
+  const [formData, setFormData] = useState({
+    name: '',
+    email: '',
+    identifier: '',
+    semesterOrDesig: 'Semester 3 (SE)',
+    password: '',
+  });
+
+  // Fetch live counts from StudentDashboard & FacultyDashboard Sheets when selectedYear changes
+  useEffect(() => {
+    let isMounted = true;
+
+    const loadLiveMetrics = async () => {
+      setLiveStats((prev) => ({ ...prev, isLoading: true, hasError: false }));
+
+      try {
+        const [stuRes, facRes] = await Promise.all([
+          fetchAllStudentDocuments(),
+          fetchFacultyDocuments('', ''),
+        ]);
+
+        if (!isMounted) return;
+
+        const studentRecords =
+          stuRes?.status === 'success' && Array.isArray(stuRes.records)
+            ? stuRes.records
+            : [];
+        const facultyRecords =
+          facRes?.status === 'success' && Array.isArray(facRes.records)
+            ? facRes.records
+            : [];
+
+        const matchesSelectedYear = (rec) =>
+          !selectedYear ||
+          selectedYear === 'ALL' ||
+          normalizeAY(rec.academicYear) === normalizeAY(selectedYear);
+
+        const yearStudentDocs = studentRecords.filter(matchesSelectedYear);
+        const yearFacultyDocs = facultyRecords.filter(matchesSelectedYear);
+
+        const approvedStudent = yearStudentDocs.filter(
+          (r) => String(r.status || '').toLowerCase() === 'approved'
+        ).length;
+        const pendingStudent = yearStudentDocs.filter(
+          (r) => String(r.status || '').toLowerCase() === 'pending'
+        ).length;
+
+        const totalDocs = yearStudentDocs.length + yearFacultyDocs.length;
+        const approvedDocs = approvedStudent + yearFacultyDocs.length;
+        const pendingDocs = pendingStudent;
+        const completionPct =
+          totalDocs > 0 ? Math.round((approvedDocs / totalDocs) * 100) : 0;
+
+        const apiFailed =
+          stuRes?.status === 'error' && facRes?.status === 'error';
+
+        setLiveStats({
+          totalDocs,
+          approvedDocs,
+          pendingDocs,
+          facultyPortfolioDocs: yearFacultyDocs.length,
+          completionPct,
+          isLoading: false,
+          hasError: apiFailed,
+        });
+      } catch {
+        if (!isMounted) return;
+        setLiveStats((prev) => ({ ...prev, isLoading: false, hasError: true }));
+      }
+    };
+
+    loadLiveMetrics();
+    return () => {
+      isMounted = false;
+    };
+  }, [selectedYear]);
 
   const yearCategories = [
     {
@@ -170,10 +263,10 @@ const HomePage = ({
         'Complete authority over the website, users, academic years, categories, permissions and documents.',
       highlights: [
         'View & download all department documents',
-        'Add new academic years & manage categories',
+        'Add new academic years & provision faculty logins',
         'Manage users & role-wise permissions',
         'Approve student & faculty submissions',
-        'Delete any document & generate audit reports',
+        'Generate NAAC & NBA audit reports',
       ],
     },
     {
@@ -185,13 +278,13 @@ const HomePage = ({
       cardBg: 'bg-[#FAF7F2] text-[#17645F] border-[#17645F]/15',
       btnStyle: 'bg-[#17645F] text-[#F3EEE8] hover:bg-[#124E4A]',
       description:
-        'Upload faculty records, submit activity evidence, view department records and download authorized documents.',
+        'Sign in with Admin-issued credentials to upload faculty records, verify student submissions, and manage portfolios.',
       highlights: [
         'Upload course files, FDPs & publications',
-        'Approve or reject student document uploads',
+        'Approve or request fixes on student uploads',
         'View department records & download files',
         'Delete own uploads (if permitted)',
-        'Generate departmental summary reports',
+        'Maintain 29-category NAAC/NBA portfolio',
       ],
     },
     {
@@ -203,7 +296,7 @@ const HomePage = ({
       cardBg: 'bg-[#FAF7F2] text-[#17645F] border-[#17645F]/15',
       btnStyle: 'bg-[#17645F] text-[#F3EEE8] hover:bg-[#124E4A]',
       description:
-        'Upload internship certificates, placements, hackathons, publications, achievements and supporting documents.',
+        'Create a student account to upload internship certificates, placements, hackathons, publications, and achievements.',
       highlights: [
         'Upload placements, internships & hackathons',
         'Submit codethons, ideathons & publications',
@@ -296,16 +389,15 @@ const HomePage = ({
 
   const permissionMatrix = [
     { func: 'Login', admin: true, teacher: true, student: true },
+    { func: 'Self-Registration', admin: false, teacher: false, student: true },
     { func: 'Upload documents', admin: true, teacher: true, student: true },
     { func: 'View documents', admin: 'All', teacher: 'Department records', student: 'Own records' },
     { func: 'Download documents', admin: 'All', teacher: 'Authorized records', student: 'Own records' },
     { func: 'Approve student uploads', admin: true, teacher: true, student: false },
     { func: 'Add academic years', admin: true, teacher: false, student: false },
-    { func: 'Add/delete categories', admin: true, teacher: false, student: false },
-    { func: 'Manage users', admin: true, teacher: false, student: false },
+    { func: 'Provision faculty accounts', admin: true, teacher: false, student: false },
     { func: 'Delete documents', admin: 'All', teacher: 'Own uploads, if permitted', student: 'Own pending uploads' },
     { func: 'Generate reports', admin: true, teacher: true, student: false },
-    { func: 'Manage permissions', admin: true, teacher: false, student: false },
   ];
 
   const renderCell = (val) => {
@@ -330,59 +422,64 @@ const HomePage = ({
     );
   };
 
- const handleAuthSubmit = async (e) => {
+  const handleAuthSubmit = async (e) => {
     e.preventDefault();
+    setIsSubmittingAuth(true);
 
-    // 1. STUDENT REGISTRATION -> Save directly to Google Sheet 'Users' tab
-    if (authModal.role === 'STUDENT' && authModal.mode === 'register') {
-      const studentData = {
-        role: 'STUDENT',
-        name: formData.name,
-        email: formData.email,
-        identifier: formData.identifier, // PRN / Roll Number
-        semesterOrDesig: formData.semesterOrDesig,
-        password: formData.password,
-      };
+    try {
+      // 1. STUDENT REGISTRATION ONLY -> Save directly to Google Sheet 'Users' tab
+      if (authModal.role === 'STUDENT' && authModal.mode === 'register') {
+        const studentData = {
+          role: 'STUDENT',
+          name: formData.name,
+          email: formData.email,
+          identifier: formData.identifier,
+          semesterOrDesig: formData.semesterOrDesig,
+          password: formData.password,
+        };
 
-      const result = await saveUserToSheet(studentData);
+        const result = await saveUserToSheet(studentData);
 
-      if (result.status === 'success') {
-        alert('Student account successfully created and saved to Google Sheets!');
-        setAuthModal({ ...authModal, mode: 'login' });
-      } else {
-        alert(`Registration failed: ${result.message || 'Please check your connection.'}`);
+        if (result.status === 'success') {
+          alert('Student account successfully created and saved to Google Sheets!');
+          setAuthModal({ ...authModal, mode: 'login' });
+          setFormData({ ...formData, password: '' });
+        } else {
+          alert(`Registration failed: ${result.message || 'Please check your connection.'}`);
+        }
+        return;
       }
-      return;
-    }
 
-    // 2. STUDENT LOGIN -> Authenticate directly against Google Sheet rows
-    if (authModal.mode === 'login' && authModal.role === 'STUDENT') {
-      const result = await authenticateUserFromSheet(formData.email, formData.password);
+      // 2. LOGIN (STUDENT, FACULTY, OR ADMIN) -> Route by authModal.role
+      const result = await authenticateUserFromSheet(
+        formData.email,
+        formData.password,
+        authModal.role
+      );
 
       if (result.status === 'success' && result.user) {
+        const accountRole = String(result.user.role || '').toUpperCase();
+        if (accountRole !== authModal.role) {
+          alert(
+            `This account is registered under the ${accountRole} portal. Switching to ${accountRole}.`
+          );
+        }
         onLoginSuccess(result.user);
       } else {
         alert(`Login failed: ${result.message || 'Invalid email or password.'}`);
       }
-      return;
+    } finally {
+      setIsSubmittingAuth(false);
     }
-
-    // Fallback for Faculty & Admin login demo
-    onLoginSuccess({
-      role: authModal.role,
-      name: formData.name || (authModal.role === 'FACULTY' ? 'Prof. Faculty User' : 'Super Admin'),
-      email: formData.email || 'admin@acpce.ac.in',
-      identifier: formData.identifier || 'ADMIN-01',
-    });
   };
 
-
-  
   const activeCriterionObj =
     naacCriteria.find((c) => c.id === activeNaacCriterion) || naacCriteria[0];
 
+  const isStudentRegister = authModal.role === 'STUDENT' && authModal.mode === 'register';
+
   return (
-    <main className="mx-auto max-w-7xl px-4 pt-6 sm:px-6 lg:px-8 w-full">
+    <main className="mx-auto max-w-7xl px-4 pt-6 pb-12 sm:px-6 lg:px-8 w-full">
       {/* 1. HERO SECTION */}
       <section className="relative overflow-hidden rounded-3xl bg-gradient-to-br from-[#17645F] via-[#145854] to-[#0E3E3B] px-6 py-12 text-[#F3EEE8] shadow-[0_25px_50px_-12px_rgba(23,100,95,0.28)] sm:px-12 sm:py-16">
         <div className="relative z-10 grid grid-cols-1 gap-10 lg:grid-cols-12 lg:items-center">
@@ -416,7 +513,7 @@ const HomePage = ({
                 className="flex items-center gap-2 rounded-xl bg-[#FF6848] px-5 py-3 text-xs sm:text-sm font-bold text-white shadow-md hover:bg-[#E85535] transition-all cursor-pointer"
               >
                 <UserCheck className="h-4 w-4" />
-                <span>Faculty Login / Signup</span>
+                <span>Faculty Login</span>
               </button>
               <button
                 onClick={() => onOpenAuth('STUDENT', 'register')}
@@ -435,7 +532,7 @@ const HomePage = ({
             </div>
           </div>
 
-          {/* Right Hero Card: Illustrative Dashboard */}
+          {/* Right Hero Card: Live Metrics from Google Sheets */}
           <div id="dashboard-preview" className="lg:col-span-5">
             <div className="rounded-3xl bg-[#FAF7F2] p-6 text-[#17645F] shadow-2xl border border-[#17645F]/10">
               <div className="flex items-center justify-between border-b border-[#17645F]/10 pb-4">
@@ -447,43 +544,50 @@ const HomePage = ({
                     Faculty Documentation Dashboard
                   </h3>
                 </div>
-                <span className="rounded-xl bg-[#E6F0EF] px-3 py-1 text-xs font-bold text-[#17645F]">
-                  Live Metrics
+                <span className="rounded-xl bg-[#E6F0EF] px-3 py-1 text-xs font-bold text-[#17645F] inline-flex items-center gap-1.5">
+                  {liveStats.isLoading && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                  {liveStats.isLoading ? 'Syncing...' : 'Live Sheets'}
                 </span>
               </div>
 
               <div className="mt-5 grid grid-cols-2 gap-3.5">
                 <div className="rounded-2xl bg-[#F3EEE8] p-4 border border-[#17645F]/10">
-                  <p className="text-2xl font-black text-[#17645F]">125</p>
+                  <p className="text-2xl font-black text-[#17645F]">{liveStats.totalDocs}</p>
                   <p className="text-xs font-bold text-[#17645F]/75 mt-0.5">Total Documents</p>
                 </div>
                 <div className="rounded-2xl bg-[#E6F0EF] p-4 border border-[#17645F]/15">
-                  <p className="text-2xl font-black text-[#17645F]">85</p>
-                  <p className="text-xs font-bold text-[#17645F]/80 mt-0.5">Approved Documents</p>
+                  <p className="text-2xl font-black text-[#17645F]">{liveStats.approvedDocs}</p>
+                  <p className="text-xs font-bold text-[#17645F]/80 mt-0.5">Approved / Verified</p>
                 </div>
                 <div className="rounded-2xl bg-[#FFF0EC] p-4 border border-[#FF6848]/25">
-                  <p className="text-2xl font-black text-[#FF6848]">25</p>
+                  <p className="text-2xl font-black text-[#FF6848]">{liveStats.pendingDocs}</p>
                   <p className="text-xs font-bold text-[#FF6848] mt-0.5">Pending Review</p>
                 </div>
                 <div className="rounded-2xl bg-[#F3EEE8] p-4 border border-[#17645F]/10">
-                  <p className="text-2xl font-black text-[#17645F]/70">15</p>
-                  <p className="text-xs font-bold text-[#17645F]/65 mt-0.5">Missing Documents</p>
+                  <p className="text-2xl font-black text-[#17645F]/80">
+                    {liveStats.facultyPortfolioDocs}
+                  </p>
+                  <p className="text-xs font-bold text-[#17645F]/65 mt-0.5">Faculty Portfolio</p>
                 </div>
               </div>
 
               <div className="mt-5 rounded-2xl bg-[#F3EEE8] p-4 border border-[#17645F]/10">
                 <div className="flex items-center justify-between text-xs font-bold">
-                  <span>Documentation Completion (Overall progress)</span>
-                  <span className="text-sm font-black text-[#FF6848]">68%</span>
+                  <span>Documentation Completion (Approved / Total)</span>
+                  <span className="text-sm font-black text-[#FF6848]">
+                    {liveStats.completionPct}%
+                  </span>
                 </div>
                 <div className="mt-2.5 h-3 w-full overflow-hidden rounded-full bg-[#17645F]/10">
                   <div
-                    className="h-full rounded-full bg-gradient-to-r from-[#17645F] to-[#FF6848]"
-                    style={{ width: '68%' }}
+                    className="h-full rounded-full bg-gradient-to-r from-[#17645F] to-[#FF6848] transition-all duration-500"
+                    style={{ width: `${liveStats.completionPct}%` }}
                   ></div>
                 </div>
-                <p className="mt-2 text-[11px] text-[#17645F]/60 italic">
-                  * Illustrative dashboard data, not actual college records.
+                <p className="mt-2 text-[11px] text-[#17645F]/65">
+                  {liveStats.hasError
+                    ? 'Could not reach Google Sheets—showing 0 until connection recovers.'
+                    : 'Synced live from StudentDashboard & FacultyDashboard Google Sheets.'}
                 </p>
               </div>
             </div>
@@ -501,7 +605,7 @@ const HomePage = ({
             Three Types of Login Portals
           </h3>
           <p className="mt-2 text-sm text-[#17645F]/75">
-            Select your role to log in or register a new Faculty / Student account.
+            Select your role to log in or register a new Student account.
           </p>
         </div>
 
@@ -509,6 +613,7 @@ const HomePage = ({
           {roles.map((role) => {
             const IconComponent = role.icon;
             const isAdmin = role.id === 'ADMIN';
+            const isStudent = role.id === 'STUDENT';
 
             return (
               <div
@@ -579,15 +684,13 @@ const HomePage = ({
                     <span>Login as {role.title}</span>
                   </button>
 
-                  {!isAdmin && (
+                  {isStudent && (
                     <button
-                      onClick={() => onOpenAuth(role.id, 'register')}
+                      onClick={() => onOpenAuth('STUDENT', 'register')}
                       className="flex w-full items-center justify-center gap-2 rounded-2xl border border-[#17645F]/20 bg-[#F3EEE8] px-5 py-2.5 text-xs font-bold text-[#17645F] hover:border-[#FF6848] hover:text-[#FF6848] transition-all cursor-pointer"
                     >
                       <UserPlus className="h-3.5 w-3.5" />
-                      <span>
-                        Create {role.id === 'FACULTY' ? 'Faculty' : 'Student'} Account
-                      </span>
+                      <span>Create Student Account</span>
                     </button>
                   )}
                 </div>
@@ -832,7 +935,7 @@ const HomePage = ({
         </div>
       )}
 
-      {/* MODAL 2: LOGIN & CREATE ACCOUNT */}
+      {/* MODAL 2: LOGIN & STUDENT CREATE ACCOUNT */}
       {authModal.isOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-4 backdrop-blur-xs">
           <div className="w-full max-w-md rounded-3xl bg-[#FAF7F2] p-6 sm:p-7 text-[#17645F] shadow-2xl border border-[#17645F]/15">
@@ -842,7 +945,7 @@ const HomePage = ({
                   ACPCE CSE (IoT, CS & BCT)
                 </span>
                 <h3 className="text-xl font-extrabold text-[#17645F]">
-                  {authModal.mode === 'register' ? 'Create New Account' : 'Portal Login'}
+                  {isStudentRegister ? 'Create Student Account' : 'Portal Login'}
                 </h3>
               </div>
               <button
@@ -862,7 +965,7 @@ const HomePage = ({
                     setAuthModal({
                       ...authModal,
                       role: r,
-                      mode: r === 'ADMIN' ? 'login' : authModal.mode,
+                      mode: r === 'STUDENT' ? authModal.mode : 'login',
                     })
                   }
                   className={`rounded-lg py-2 text-xs font-extrabold transition-all cursor-pointer ${
@@ -876,7 +979,7 @@ const HomePage = ({
               ))}
             </div>
 
-            {authModal.role !== 'ADMIN' && (
+            {authModal.role === 'STUDENT' ? (
               <div className="mt-3 flex justify-center gap-4 text-xs font-bold">
                 <button
                   type="button"
@@ -887,7 +990,7 @@ const HomePage = ({
                       : 'border-transparent text-[#17645F]/60'
                   }`}
                 >
-                  Existing User Login
+                  Existing Student Login
                 </button>
                 <button
                   type="button"
@@ -898,23 +1001,25 @@ const HomePage = ({
                       : 'border-transparent text-[#17645F]/60'
                   }`}
                 >
-                  + Create {authModal.role === 'FACULTY' ? 'Faculty' : 'Student'} Account
+                  + Create Student Account
                 </button>
               </div>
+            ) : (
+              <p className="mt-3 text-center text-[11px] font-semibold text-[#17645F]/70">
+                {authModal.role === 'FACULTY'
+                  ? 'Sign in with credentials issued by the Department Admin.'
+                  : 'Super Admin & HOD Governance Sign In'}
+              </p>
             )}
 
             <form onSubmit={handleAuthSubmit} className="mt-5 space-y-3.5">
-              {authModal.mode === 'register' && (
+              {isStudentRegister && (
                 <div>
                   <label className="block text-xs font-bold mb-1">Full Name</label>
                   <input
                     type="text"
                     required
-                    placeholder={
-                      authModal.role === 'FACULTY'
-                        ? 'Prof. Firstname Lastname'
-                        : 'Student Full Name'
-                    }
+                    placeholder="Student Full Name"
                     value={formData.name}
                     onChange={(e) => setFormData({ ...formData, name: e.target.value })}
                     className="w-full rounded-xl bg-[#F3EEE8] px-3.5 py-2.5 text-xs font-medium border border-[#17645F]/15 focus:outline-none focus:border-[#FF6848]"
@@ -937,57 +1042,43 @@ const HomePage = ({
                 </div>
               </div>
 
-              {authModal.mode === 'register' && authModal.role !== 'ADMIN' && (
+              {isStudentRegister && (
                 <div className="grid grid-cols-2 gap-3">
                   <div>
-                    <label className="block text-xs font-bold mb-1">
-                      {authModal.role === 'FACULTY' ? 'Employee ID' : 'PRN / Roll No.'}
-                    </label>
+                    <label className="block text-xs font-bold mb-1">PRN / Roll No.</label>
                     <div className="relative">
                       <IdCard className="absolute left-3 top-2.5 h-4 w-4 text-[#17645F]/50" />
                       <input
                         type="text"
                         required
-                        placeholder={authModal.role === 'FACULTY' ? 'ACP-CSE-104' : '2023IOT042'}
+                        placeholder="2023IOT042"
                         value={formData.identifier}
                         onChange={(e) =>
                           setFormData({ ...formData, identifier: e.target.value })
                         }
-                        className="w-full rounded-xl bg-[#F3EEE8] pl-9 pr-3 py-2.5 text-xs font-medium border border-[#17645F]/15 focus:outline-none focus:border-[#FF6848]"
+                        className="w-full rounded-xl bg-[#F3EEE8] pl-9 pr-3.5 py-2.5 text-xs font-medium border border-[#17645F]/15 focus:outline-none focus:border-[#FF6848]"
                       />
                     </div>
                   </div>
                   <div>
-                    <label className="block text-xs font-bold mb-1">
-                      {authModal.role === 'FACULTY' ? 'Designation' : 'Semester'}
-                    </label>
-                 <select
-                    required
-                    value={formData.semesterOrDesig}
-                    onChange={(e) =>
-                      setFormData({
-                        ...formData,
-                        semesterOrDesig: e.target.value,
-                      })
-                    }
-                    className="w-full rounded-xl bg-[#F3EEE8] px-3 py-2.5 text-xs font-bold border border-[#17645F]/15 focus:outline-none focus:border-[#FF6848]"
-                  >
-                      {authModal.role === 'FACULTY' ? (
-                        <>
-                          <option>Assistant Professor</option>
-                          <option>Associate Professor</option>
-                          <option>HOD / Professor</option>
-                        </>
-                      ) : (
-                        <>
-                          <option>Semester 3 (SE)</option>
-                          <option>Semester 4 (SE)</option>
-                          <option>Semester 5 (TE)</option>
-                          <option>Semester 6 (TE)</option>
-                          <option>Semester 7 (BE)</option>
-                          <option>Semester 8 (BE)</option>
-                        </>
-                      )}
+                    <label className="block text-xs font-bold mb-1">Semester</label>
+                    <select
+                      required
+                      value={formData.semesterOrDesig}
+                      onChange={(e) =>
+                        setFormData({
+                          ...formData,
+                          semesterOrDesig: e.target.value,
+                        })
+                      }
+                      className="w-full rounded-xl bg-[#F3EEE8] px-3 py-2.5 text-xs font-bold border border-[#17645F]/15 focus:outline-none focus:border-[#FF6848]"
+                    >
+                      <option>Semester 3 (SE)</option>
+                      <option>Semester 4 (SE)</option>
+                      <option>Semester 5 (TE)</option>
+                      <option>Semester 6 (TE)</option>
+                      <option>Semester 7 (BE)</option>
+                      <option>Semester 8 (BE)</option>
                     </select>
                   </div>
                 </div>
@@ -1010,10 +1101,13 @@ const HomePage = ({
 
               <button
                 type="submit"
-                className="mt-2 flex w-full items-center justify-center gap-2 rounded-xl bg-[#FF6848] py-3 text-xs font-extrabold uppercase tracking-wider text-white shadow-md hover:bg-[#E85535] transition-all cursor-pointer"
+                disabled={isSubmittingAuth}
+                className="mt-2 flex w-full items-center justify-center gap-2 rounded-xl bg-[#FF6848] py-3 text-xs font-extrabold uppercase tracking-wider text-white shadow-md hover:bg-[#E85535] disabled:opacity-60 transition-all cursor-pointer"
               >
-                {authModal.mode === 'register'
-                  ? `Create ${authModal.role} Account`
+                {isSubmittingAuth
+                  ? 'Please wait...'
+                  : isStudentRegister
+                  ? 'Create Student Account'
                   : `Login to ${authModal.role} Portal`}
                 <ArrowRight className="h-4 w-4" />
               </button>

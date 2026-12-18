@@ -100,7 +100,33 @@ const QUICK_FILTER_PILLS = [
 
 const STATUS_TABS = ['ALL', 'Approved', 'Pending', 'Revision Needed'];
 
-const StudentDashboard = ({ currentUser, selectedYear, setSelectedYear, onBackHome }) => {
+const DEFAULT_ACADEMIC_YEARS = [
+  'AY 2026-27',
+  'AY 2025-26',
+  'AY 2024-25',
+  'AY 2023-24',
+  'AY 2022-23',
+];
+
+const normalizeAY = (val) =>
+  String(val || '')
+    .replace(/[–—]/g, '-')
+    .replace(/^ay\s*/i, '')
+    .replace(/\s+/g, '')
+    .trim()
+    .toLowerCase();
+
+const StudentDashboard = ({
+  currentUser,
+  selectedYear,
+  setSelectedYear,
+  academicYears = DEFAULT_ACADEMIC_YEARS,
+  onBackHome,
+}) => {
+  const loginEmail = String(currentUser?.email || '').trim().toLowerCase();
+  const studentPrn = String(currentUser?.identifier || '').trim();
+  const studentName = String(currentUser?.name || 'CSE Student').trim();
+
   const [activeCategoryFilter, setActiveCategoryFilter] = useState('ALL');
   const [activeStatusFilter, setActiveStatusFilter] = useState('ALL');
   const [searchQuery, setSearchQuery] = useState('');
@@ -122,9 +148,12 @@ const StudentDashboard = ({ currentUser, selectedYear, setSelectedYear, onBackHo
   // Form State for New Upload
   const [uploadForm, setUploadForm] = useState({
     title: '',
-    academicYear: selectedYear && selectedYear !== 'ALL' ? selectedYear : 'AY 2025-26',
+    academicYear:
+      selectedYear && selectedYear !== 'ALL'
+        ? selectedYear
+        : academicYears[0] || 'AY 2025-26',
     category: 'Hackathons',
-    semester: 'Semester 6 (TE)',
+    semester: currentUser?.semesterOrDesig || 'Semester 6 (TE)',
     organization: '',
     achievementType: 'Winner / Top Finalist',
     fileName: '',
@@ -132,30 +161,46 @@ const StudentDashboard = ({ currentUser, selectedYear, setSelectedYear, onBackHo
     fileType: '',
   });
 
-  const academicYears = [
-    'AY 2026-27',
-    'AY 2025-26',
-    'AY 2024-25',
-    'AY 2023-24',
-    'AY 2022-23',
-  ];
-
   // Trigger clean toast notification instead of native alert()
   const showToast = (msg) => {
     setToastMessage(msg);
     setTimeout(() => setToastMessage(''), 3500);
   };
 
+  // Sync uploadForm.academicYear when selectedYear or shared academicYears updates
+  useEffect(() => {
+    if (selectedYear && selectedYear !== 'ALL') {
+      setUploadForm((prev) => ({ ...prev, academicYear: selectedYear }));
+    } else if (
+      academicYears.length > 0 &&
+      !academicYears.includes(uploadForm.academicYear)
+    ) {
+      setUploadForm((prev) => ({ ...prev, academicYear: academicYears[0] }));
+    }
+  }, [selectedYear, academicYears, uploadForm.academicYear]);
+
   // Fetch student's saved documents from Google Sheet on mount
   useEffect(() => {
+    let active = true;
     const loadDocuments = async () => {
+      if (!loginEmail && !studentPrn) {
+        if (active) {
+          setSubmissions([]);
+          setIsLoadingDocs(false);
+        }
+        return;
+      }
+
       setIsLoadingDocs(true);
-      const res = await fetchStudentDocuments(
-        currentUser?.email || '',
-        currentUser?.identifier || ''
-      );
+      const res = await fetchStudentDocuments(loginEmail, studentPrn);
+      if (!active) return;
+
       if (res.status === 'success' && Array.isArray(res.records)) {
-        setSubmissions(res.records);
+        const normalized = res.records.map((rec) => ({
+          ...rec,
+          studentEmail: String(rec.studentEmail || loginEmail).trim().toLowerCase(),
+        }));
+        setSubmissions(normalized);
       } else if (res.message) {
         showToast(res.message);
       }
@@ -163,12 +208,20 @@ const StudentDashboard = ({ currentUser, selectedYear, setSelectedYear, onBackHo
     };
 
     loadDocuments();
-  }, [currentUser]);
+    return () => {
+      active = false;
+    };
+  }, [loginEmail, studentPrn]);
 
   // Handle Live Submission to Google Drive (AY Main Folder -> Category Subfolder) & Sheet
   const handleUploadSubmit = async (e) => {
     e.preventDefault();
     if (!uploadForm.title || !uploadForm.organization) return;
+
+    if (!loginEmail) {
+      showToast('Session email missing. Please log out and sign in again before uploading.');
+      return;
+    }
 
     setIsUploading(true);
     try {
@@ -181,9 +234,9 @@ const StudentDashboard = ({ currentUser, selectedYear, setSelectedYear, onBackHo
       }
 
       const res = await uploadStudentDocument({
-        studentName: currentUser?.name || 'CSE Student',
-        studentPrn: currentUser?.identifier || '2023IOT042',
-        studentEmail: currentUser?.email || '',
+        studentName,
+        studentPrn: studentPrn || '2023IOT042',
+        studentEmail: loginEmail,
         academicYear: uploadForm.academicYear,
         semester: uploadForm.semester,
         category: uploadForm.category,
@@ -198,7 +251,13 @@ const StudentDashboard = ({ currentUser, selectedYear, setSelectedYear, onBackHo
       });
 
       if (res.status === 'success' && res.record) {
-        setSubmissions([res.record, ...submissions]);
+        const newRecord = {
+          ...res.record,
+          studentEmail: String(res.record.studentEmail || loginEmail)
+            .trim()
+            .toLowerCase(),
+        };
+        setSubmissions([newRecord, ...submissions]);
         setUploadForm({
           ...uploadForm,
           title: '',
@@ -209,7 +268,7 @@ const StudentDashboard = ({ currentUser, selectedYear, setSelectedYear, onBackHo
         });
         setSelectedFileObj(null);
         showToast(
-          `Saved to Drive (${res.record.folderPath}) & logged to StudentDashboard Sheet!`
+          `Saved to Drive (${newRecord.folderPath}) & linked to ${loginEmail}!`
         );
       } else {
         showToast(res.message || 'Upload failed. Check studentSheetApi.js URL.');
@@ -261,6 +320,11 @@ const StudentDashboard = ({ currentUser, selectedYear, setSelectedYear, onBackHo
     e.preventDefault();
     if (!reuploadTarget) return;
 
+    if (!loginEmail) {
+      showToast('Session email missing. Please log out and sign in again.');
+      return;
+    }
+
     setIsUploading(true);
     try {
       let fileBase64 = '';
@@ -272,9 +336,9 @@ const StudentDashboard = ({ currentUser, selectedYear, setSelectedYear, onBackHo
 
       const updatedFile = reuploadFileName.trim() || `Revised_${reuploadTarget.fileName}`;
       const res = await uploadStudentDocument({
-        studentName: currentUser?.name || 'CSE Student',
-        studentPrn: currentUser?.identifier || '2023IOT042',
-        studentEmail: currentUser?.email || '',
+        studentName,
+        studentPrn: studentPrn || '2023IOT042',
+        studentEmail: loginEmail,
         academicYear: reuploadTarget.academicYear,
         semester: reuploadTarget.semester,
         category: reuploadTarget.category,
@@ -288,11 +352,17 @@ const StudentDashboard = ({ currentUser, selectedYear, setSelectedYear, onBackHo
 
       if (res.status === 'success' && res.record) {
         await deleteStudentDocument(reuploadTarget.id);
+        const revisedRecord = {
+          ...res.record,
+          studentEmail: String(res.record.studentEmail || loginEmail)
+            .trim()
+            .toLowerCase(),
+        };
         setSubmissions([
-          res.record,
+          revisedRecord,
           ...submissions.filter((item) => item.id !== reuploadTarget.id),
         ]);
-        showToast(`Re-uploaded revised proof to ${res.record.folderPath}!`);
+        showToast(`Re-uploaded revised proof to ${revisedRecord.folderPath}!`);
       } else {
         showToast(res.message || 'Failed to re-upload file.');
       }
@@ -315,17 +385,29 @@ const StudentDashboard = ({ currentUser, selectedYear, setSelectedYear, onBackHo
     return url;
   };
 
-  // Filtered Submissions (Year + Status + Category + Search)
+  // Filtered Submissions (Normalized Year + Status + Category + Search)
+  const q = searchQuery.trim().toLowerCase();
   const filteredSubmissions = submissions.filter((item) => {
-    const matchesYear = selectedYear === 'ALL' || item.academicYear === selectedYear;
+    const matchesYear =
+      selectedYear === 'ALL' ||
+      normalizeAY(item.academicYear) === normalizeAY(selectedYear);
     const matchesStatus =
       activeStatusFilter === 'ALL' || item.status === activeStatusFilter;
     const matchesCat =
       activeCategoryFilter === 'ALL' || item.category === activeCategoryFilter;
     const matchesSearch =
-      item.title.toLowerCase().includes(searchQuery.toLowerCase()) ||
-      item.organization.toLowerCase().includes(searchQuery.toLowerCase()) ||
-      item.category.toLowerCase().includes(searchQuery.toLowerCase());
+      q.length === 0 ||
+      [
+        item.title,
+        item.organization,
+        item.category,
+        item.achievementType,
+        item.semester,
+        item.id,
+        item.fileName,
+      ]
+        .filter(Boolean)
+        .some((field) => String(field).toLowerCase().includes(q));
     return matchesYear && matchesStatus && matchesCat && matchesSearch;
   });
 
@@ -379,8 +461,13 @@ const StudentDashboard = ({ currentUser, selectedYear, setSelectedYear, onBackHo
                 Student Self-Service Portfolio
               </span>
               <span className="rounded-full bg-[#FAF7F2]/15 px-3 py-1 text-xs font-bold text-[#F3EEE8]">
-                PRN: {currentUser?.identifier || '2023IOT042'}
+                PRN: {studentPrn || '2023IOT042'}
               </span>
+              {loginEmail && (
+                <span className="rounded-full bg-[#FAF7F2]/15 px-3 py-1 text-xs font-bold text-[#F3EEE8]">
+                  {loginEmail}
+                </span>
+              )}
               <button
                 onClick={onBackHome}
                 className="inline-flex items-center gap-1 rounded-full bg-[#FAF7F2]/10 px-3 py-1 text-xs font-bold text-[#F3EEE8] hover:bg-[#FAF7F2]/20 transition-colors cursor-pointer"
@@ -396,7 +483,7 @@ const StudentDashboard = ({ currentUser, selectedYear, setSelectedYear, onBackHo
             </div>
 
             <h2 className="mt-3 text-2xl sm:text-3xl font-extrabold text-white">
-              Welcome, {currentUser?.name || 'CSE Student'}
+              Welcome, {studentName}
             </h2>
             <p className="mt-1 text-xs sm:text-sm text-[#F3EEE8]/80">
               Department of CSE (IoT, Cyber Security & Blockchain Technology) • Upload & track your year-wise achievements
@@ -439,7 +526,7 @@ const StudentDashboard = ({ currentUser, selectedYear, setSelectedYear, onBackHo
                   Upload New Evidence
                 </h3>
                 <p className="text-xs text-[#17645F]/70">
-                  Saves to Drive (AY → Category) & Sheet
+                  Alerts sent to: <strong>{loginEmail || 'Not signed in'}</strong>
                 </p>
               </div>
             </div>
@@ -610,7 +697,7 @@ const StudentDashboard = ({ currentUser, selectedYear, setSelectedYear, onBackHo
 
               <button
                 type="submit"
-                disabled={isUploading}
+                disabled={isUploading || !loginEmail}
                 className="flex w-full items-center justify-center gap-2 rounded-xl bg-[#FF6848] py-3 text-xs font-extrabold uppercase tracking-wider text-white shadow-md hover:bg-[#E85535] disabled:opacity-60 transition-all cursor-pointer"
               >
                 {isUploading ? (
@@ -639,7 +726,7 @@ const StudentDashboard = ({ currentUser, selectedYear, setSelectedYear, onBackHo
                   My Uploaded Documents & Verification Status
                 </h3>
                 <p className="text-xs text-[#17645F]/70">
-                  Permissions: View, preview & download own records • Re-upload or delete pending items
+                  Permissions: View, preview & download own records • Alerts go to {loginEmail || 'your login email'}
                 </p>
               </div>
 
@@ -870,14 +957,13 @@ const StudentDashboard = ({ currentUser, selectedYear, setSelectedYear, onBackHo
                         <span>{doc.fileName}</span>
                         {doc.folderPath && (
                           <span className="rounded bg-[#17645F]/10 px-2 py-0.5 text-[10px] text-[#17645F]">
-                            📂 {doc.folderPath}
+                            {doc.folderPath}
                           </span>
                         )}
                         <span className="text-[#17645F]/50">• Uploaded {doc.uploadedOn}</span>
                       </div>
 
                       <div className="flex flex-wrap items-center gap-2">
-                        {/* 3. INLINE PREVIEW BUTTON */}
                         <button
                           onClick={() => setPreviewDoc(doc)}
                           className="inline-flex items-center gap-1 rounded-lg bg-[#FAF7F2] px-3 py-1.5 text-xs font-bold text-[#17645F] border border-[#17645F]/15 hover:bg-[#17645F] hover:text-white transition-colors cursor-pointer"
@@ -885,7 +971,6 @@ const StudentDashboard = ({ currentUser, selectedYear, setSelectedYear, onBackHo
                           <Eye className="h-3.5 w-3.5" /> Preview
                         </button>
 
-                        {/* Download / Open Drive File Button */}
                         <button
                           onClick={() => handleDownloadDocument(doc)}
                           className={`inline-flex items-center gap-1 rounded-lg px-3 py-1.5 text-xs font-bold transition-colors cursor-pointer ${
@@ -898,7 +983,6 @@ const StudentDashboard = ({ currentUser, selectedYear, setSelectedYear, onBackHo
                           <span>{doc.status === 'Approved' ? 'Download Verified' : 'View / Download'}</span>
                         </button>
 
-                        {/* 5. RE-UPLOAD BUTTON FOR REVISION NEEDED */}
                         {doc.status === 'Revision Needed' && (
                           <button
                             onClick={() => {
@@ -911,7 +995,6 @@ const StudentDashboard = ({ currentUser, selectedYear, setSelectedYear, onBackHo
                           </button>
                         )}
 
-                        {/* Student Permission Rule: Can only delete OWN PENDING uploads */}
                         {doc.status !== 'Approved' && (
                           <button
                             onClick={() => handleDeletePending(doc.id)}
@@ -930,9 +1013,7 @@ const StudentDashboard = ({ currentUser, selectedYear, setSelectedYear, onBackHo
         </div>
       </div>
 
-      {/* ================================================================= */}
-      {/* MODAL 3: DOCUMENT PREVIEW MODAL                                   */}
-      {/* ================================================================= */}
+      {/* MODAL: DOCUMENT PREVIEW */}
       {previewDoc && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 backdrop-blur-sm p-4">
           <div className="w-full max-w-2xl rounded-3xl bg-[#FAF7F2] p-6 sm:p-7 shadow-2xl border-2 border-[#17645F]/20 relative">
@@ -955,7 +1036,6 @@ const StudentDashboard = ({ currentUser, selectedYear, setSelectedYear, onBackHo
 
             <h3 className="mt-2 text-lg font-black text-[#17645F]">{previewDoc.title}</h3>
 
-            {/* Google Drive / Session File Viewer */}
             {previewDoc.fileUrl ? (
               <div className="mt-5 rounded-2xl bg-white border-2 border-[#17645F]/20 overflow-hidden">
                 {previewDoc.fileType?.startsWith('image/') ? (
@@ -989,8 +1069,7 @@ const StudentDashboard = ({ currentUser, selectedYear, setSelectedYear, onBackHo
                     <strong className="text-[#FF6848]">{previewDoc.achievementType}</strong>
                   </p>
                   <p className="text-[11px] text-[#17645F]/60">
-                    Student: {currentUser?.name || 'CSE Student'} (PRN:{' '}
-                    {currentUser?.identifier || '2023IOT042'}) • {previewDoc.semester}
+                    Student: {studentName} (PRN: {studentPrn || '2023IOT042'}) • {previewDoc.semester}
                   </p>
                 </div>
 
@@ -1029,9 +1108,7 @@ const StudentDashboard = ({ currentUser, selectedYear, setSelectedYear, onBackHo
         </div>
       )}
 
-      {/* ================================================================= */}
-      {/* MODAL 5: RE-UPLOAD PROOF FOR REVISION NEEDED                      */}
-      {/* ================================================================= */}
+      {/* MODAL: RE-UPLOAD PROOF FOR REVISION NEEDED */}
       {reuploadTarget && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 backdrop-blur-sm p-4">
           <div className="w-full max-w-md rounded-3xl bg-[#FAF7F2] p-6 shadow-2xl border-2 border-amber-400/50 relative">
@@ -1104,9 +1181,7 @@ const StudentDashboard = ({ currentUser, selectedYear, setSelectedYear, onBackHo
         </div>
       )}
 
-      {/* ================================================================= */}
-      {/* MODAL 2: ONE-CLICK VERIFIED PORTFOLIO / CV SUMMARY EXPORT         */}
-      {/* ================================================================= */}
+      {/* MODAL: ONE-CLICK VERIFIED PORTFOLIO / CV SUMMARY EXPORT */}
       {showPortfolioModal && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 backdrop-blur-sm p-4">
           <div className="w-full max-w-2xl max-h-[90vh] overflow-y-auto rounded-3xl bg-[#FAF7F2] p-6 sm:p-8 shadow-2xl border-2 border-[#17645F]/20 relative">
@@ -1122,10 +1197,10 @@ const StudentDashboard = ({ currentUser, selectedYear, setSelectedYear, onBackHo
                 Verified Placement & Resume Sheet
               </span>
               <h3 className="mt-2 text-xl font-black text-[#17645F]">
-                {currentUser?.name || 'CSE Student'} — Verified Portfolio
+                {studentName} — Verified Portfolio
               </h3>
               <p className="text-xs text-[#17645F]/75">
-                PRN: {currentUser?.identifier || '2023IOT042'} • Department of CSE (IoT, Cyber Security & Blockchain Technology), ACPCE
+                PRN: {studentPrn || '2023IOT042'} • Department of CSE (IoT, Cyber Security & Blockchain Technology), ACPCE
               </p>
             </div>
 
